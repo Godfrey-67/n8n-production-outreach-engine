@@ -1,0 +1,592 @@
+{
+  "name": "Lead Tracker Gmail Sync",
+  "nodes": [
+    {
+      "id": "sync-schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sync-manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        400
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "sync-get-rows",
+      "name": "Get Lead Tracker Rows",
+      "notes": "Reads all rows from Lead Tracker Sheet1.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "alwaysOutputData": true,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "filtersUI": {},
+        "operation": "read",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "sync-check-active",
+      "name": "Check Active Leads",
+      "notes": "Stops cleanly if no rows have Status Drafted or Sent; otherwise bundles active rows into 1 item so Gmail queries run once.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const activeRows = $input\n  .all()\n  .map((item) => item.json)\n  .filter((row) => {\n    if (!row || !row.Email) return false;\n    const status = String(row.Status || '').trim().toLowerCase();\n    return status === 'drafted' || status === 'sent';\n  });\n\nif (activeRows.length === 0) {\n  return [];\n}\n\nreturn [\n  {\n    json: {\n      activeCount: activeRows.length,\n      rows: activeRows,\n    },\n  },\n];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "sync-get-sent",
+      "name": "Get Sent Messages",
+      "notes": "Fetches recent sent messages (last 7 days) with To headers and threadId.",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "filters": {
+          "q": "in:sent newer_than:7d",
+          "readStatus": "both"
+        },
+        "limit": 100,
+        "operation": "getAll",
+        "resource": "message",
+        "returnAll": false,
+        "simple": true
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GMAIL_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "sync-get-replies",
+      "name": "Get Inbox Replies",
+      "notes": "Fetches recent inbox replies excluding self-sent messages (last 7 days).",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "position": [
+        960,
+        300
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "filters": {
+          "q": "in:inbox -from:me newer_than:7d",
+          "readStatus": "both"
+        },
+        "limit": 100,
+        "operation": "getAll",
+        "resource": "message",
+        "returnAll": false,
+        "simple": true
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GMAIL_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "sync-match-updates",
+      "name": "Match & Prepare Updates",
+      "notes": "Matches Lead Tracker Drafted/Sent rows against Gmail Sent & Inbox headers and prepares Status / Sent Date / Thread ID updates.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const emailRegex = /[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,24}/g;\n\nfunction extractEmails(value) {\n  const str = String(value || '');\n  const matches = str.match(emailRegex) || [];\n  return [...new Set(matches.map((e) => e.trim().toLowerCase()))];\n}\n\nconst sentMap = new Map();\nfor (const item of $('Get Sent Messages').all()) {\n  const toHeader = item.json?.To ?? item.json?.to ?? '';\n  const threadId = String(item.json?.threadId || '').trim();\n  const internalMs = Number(item.json?.internalDate || 0);\n  const sentDate = internalMs > 0\n    ? DateTime.fromMillis(internalMs).setZone('Africa/Lagos').toFormat('yyyy-MM-dd')\n    : '';\n  for (const addr of extractEmails(toHeader)) {\n    if (!sentMap.has(addr)) {\n      sentMap.set(addr, { threadId, sentDate });\n    }\n  }\n}\n\nconst replyMap = new Map();\nfor (const item of $('Get Inbox Replies').all()) {\n  const fromHeader = item.json?.From ?? item.json?.from ?? '';\n  for (const addr of extractEmails(fromHeader)) {\n    if (!replyMap.has(addr)) {\n      replyMap.set(addr, {\n        subject: String(item.json?.Subject ?? item.json?.subject ?? '').trim(),\n        snippet: String(item.json?.snippet ?? '').trim(),\n      });\n    }\n  }\n}\n\nconst rows = $('Check Active Leads').first().json?.rows || [];\nconst updates = [];\n\nfor (const row of rows) {\n  const rowNumber = row.row_number;\n  if (!rowNumber) continue;\n\n  const email = extractEmails(row.Email)[0] || '';\n  if (!email) continue;\n\n  const currentStatus = String(row.Status || '').trim();\n  const statusLower = currentStatus.toLowerCase();\n\n  if (statusLower === 'drafted' && sentMap.has(email)) {\n    const sentInfo = sentMap.get(email);\n    updates.push({\n      json: {\n        row_number: rowNumber,\n        business_name: String(row['Business Name'] || '').trim(),\n        email,\n        old_status: currentStatus,\n        new_status: 'Sent',\n        sent_date: String(row['Sent Date'] || sentInfo.sentDate || '').trim(),\n        thread_id: String(row['Thread ID'] || sentInfo.threadId || '').trim(),\n        notifyTelegram: false,\n        reply_subject: '',\n        reply_snippet: '',\n      },\n    });\n  } else if (statusLower === 'sent' && replyMap.has(email)) {\n    const reply = replyMap.get(email);\n    updates.push({\n      json: {\n        row_number: rowNumber,\n        business_name: String(row['Business Name'] || '').trim(),\n        email,\n        old_status: currentStatus,\n        new_status: 'Replied',\n        sent_date: String(row['Sent Date'] || '').trim(),\n        thread_id: String(row['Thread ID'] || '').trim(),\n        notifyTelegram: true,\n        reply_subject: reply.subject,\n        reply_snippet: reply.snippet,\n      },\n    });\n  }\n}\n\nreturn updates;",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "sync-update-row",
+      "name": "Update Lead Tracker Row",
+      "notes": "Updates Status, Sent Date, and Thread ID in Lead Tracker matched by row_number.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1460,
+        220
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "row_number",
+              "id": "row_number",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Sent Date",
+              "id": "Sent Date",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Thread ID",
+              "id": "Thread ID",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Sent Date": "={{ $('Match & Prepare Updates').item.json.sent_date }}",
+            "Status": "={{ $('Match & Prepare Updates').item.json.new_status }}",
+            "Thread ID": "={{ $('Match & Prepare Updates').item.json.thread_id }}",
+            "row_number": "={{ $('Match & Prepare Updates').item.json.row_number }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "update",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "sync-if-reply",
+      "name": "Should Notify Reply?",
+      "notes": "Only triggers Telegram alert when a lead replies (notifyTelegram === true).",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1700,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-notify-reply",
+              "leftValue": "={{ $('Match & Prepare Updates').item.json.notifyTelegram }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "sync-send-telegram",
+      "name": "Send Reply Alert",
+      "notes": "Sends instant Telegram alert when a venue replies.",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1940,
+        220
+      ],
+      "parameters": {
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        },
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "operation": "sendMessage",
+        "resource": "message",
+        "text": "={{ (() => {\n  const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  const d = $('Match & Prepare Updates').item.json;\n  return [\n    '<b>New Venue Reply Received</b>',\n    '',\n    '<b>Venue:</b> ' + esc(d.business_name || 'Unknown Venue'),\n    '<b>Email:</b> ' + esc(d.email),\n    d.reply_subject ? '<b>Subject:</b> ' + esc(d.reply_subject) : '',\n    d.reply_snippet ? '<b>Snippet:</b> ' + esc(d.reply_snippet) : '',\n  ].filter(Boolean).join('\\n');\n})() }}"
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_TELEGRAM_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "sync-select-bump",
+      "name": "Select Follow-Up Bump",
+      "notes": "Picks at most 1 Sent wedding lead (>= 4 days old, no reply, Follow-Up Sent != Yes, non-empty Thread ID) Mon-Fri 15:00-22:00 Africa/Lagos.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1220,
+        480
+      ],
+      "parameters": {
+        "jsCode": "const now = DateTime.now().setZone('Africa/Lagos');\nif (now.weekday < 1 || now.weekday > 5 || now.hour < 15 || now.hour >= 22) {\n  return [];\n}\n\nconst emailRegex = /[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,24}/g;\nfunction extractEmails(value) {\n  const str = String(value || '');\n  const matches = str.match(emailRegex) || [];\n  return [...new Set(matches.map((e) => e.trim().toLowerCase()))];\n}\n\nconst genericLocalWords = new Set([\n  'info', 'contact', 'hello', 'heythere', 'sales', 'events', 'weddings',\n  'inquiries', 'bookings', 'office', 'admin', 'studio', 'team', 'support',\n  'billing', 'help', 'reservations', 'venue', 'marketing', 'press', 'media',\n  'mail', 'general', 'frontdesk', 'concierge', 'catering', 'planning',\n  'planner', 'coordinator', 'manager', 'director', 'owner', 'hi', 'hey',\n  'event', 'booking', 'inquiry', 'noreply', 'no-reply', 'staff', 'desk',\n]);\n\nfunction extractFirstName(email, cleanTitle) {\n  const local = String(email || '').trim().toLowerCase().split('@')[0] || '';\n  const domain = String(email || '').trim().toLowerCase().split('@')[1] || '';\n  if (!local) return '';\n  const tokens = local.split('.');\n  let candidate = '';\n  if (tokens.length === 1) candidate = tokens[0];\n  else if (tokens.length === 2 && /^[a-z]+$/.test(tokens[0]) && /^[a-z]+$/.test(tokens[1])) candidate = tokens[0];\n  else return '';\n\n  if (!/^[a-z]{3,15}$/.test(candidate)) return '';\n  if (genericLocalWords.has(candidate)) return '';\n  const titleWords = String(cleanTitle || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);\n  if (titleWords.includes(candidate)) return '';\n  const domainRoot = domain.split('.')[0] || '';\n  if (domainRoot && (domainRoot === candidate || domainRoot.includes(candidate))) return '';\n  return candidate.charAt(0).toUpperCase() + candidate.slice(1);\n}\n\nconst repliedEmails = new Set();\nfor (const item of $('Get Inbox Replies').all()) {\n  const fromHeader = item.json?.From ?? item.json?.from ?? '';\n  for (const addr of extractEmails(fromHeader)) {\n    repliedEmails.add(addr);\n  }\n}\n\nconst rows = $('Check Active Leads').first().json?.rows || [];\nconst todayStart = now.startOf('day');\n\nfor (const row of rows) {\n  const statusLower = String(row.Status || '').trim().toLowerCase();\n  if (statusLower !== 'sent') continue;\n\n  const nicheLower = String(row.Niche || '').trim().toLowerCase();\n  if (!nicheLower.includes('wedding')) continue;\n\n  const followUp = String(row['Follow-Up Sent'] || '').trim().toLowerCase();\n  if (followUp === 'yes') continue;\n\n  const threadId = String(row['Thread ID'] || '').trim();\n  if (!threadId) continue;\n\n  const sentDateStr = String(row['Sent Date'] || '').trim();\n  if (!sentDateStr) continue;\n  const sentDt = DateTime.fromISO(sentDateStr, { zone: 'Africa/Lagos' });\n  if (!sentDt.isValid) continue;\n\n  const daysSinceSent = todayStart.diff(sentDt.startOf('day'), 'days').days;\n  if (daysSinceSent < 4) continue;\n\n  const email = extractEmails(row.Email)[0] || '';\n  if (!email || repliedEmails.has(email)) continue;\n\n  const businessName = String(row['Business Name'] || '').trim();\n  const firstName = extractFirstName(email, businessName);\n  const bumpBody = [\n    `Hi ${firstName || 'team'},`,\n    '',\n    'Bumping this in case it got buried during event prep — still handling late-night inquiries manually?',\n    '',\n    'Your Name',\n  ].join('\\n');\n\n  return [\n    {\n      json: {\n        row_number: row.row_number,\n        business_name: businessName,\n        email,\n        thread_id: threadId,\n        bump_body: bumpBody,\n      },\n    },\n  ];\n}\n\nreturn [];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "sync-send-bump",
+      "name": "Send Follow-Up Bump",
+      "notes": "Replies inside the existing Gmail thread with a plain-text 4-day follow-up bump.",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1700,
+        480
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "emailType": "text",
+        "message": "={{ $('Select Follow-Up Bump').item.json.bump_body }}",
+        "messageId": "={{ (() => { const d = $('Get Thread').item.json; const msgs = Array.isArray(d?.messages) ? d.messages : []; return msgs.length ? msgs[msgs.length - 1].id : (d?.id || ''); })() }}",
+        "operation": "reply",
+        "options": {
+          "replyToRecipientsOnly": true
+        },
+        "resource": "thread",
+        "threadId": "={{ $('Select Follow-Up Bump').item.json.thread_id }}"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GMAIL_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "sync-mark-followup",
+      "name": "Mark Follow-Up Sent",
+      "notes": "Sets Follow-Up Sent = Yes on Sheet1 matched by row_number.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1940,
+        480
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "row_number",
+              "id": "row_number",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Follow-Up Sent",
+              "id": "Follow-Up Sent",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Follow-Up Sent": "Yes",
+            "row_number": "={{ $('Select Follow-Up Bump').item.json.row_number }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "update",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "sync-get-thread",
+      "name": "Get Thread",
+      "notes": "Fetches thread messages so Send Follow-Up Bump can supply the latest messageId.",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        480
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "get",
+        "options": {
+          "returnOnlyMessages": false
+        },
+        "resource": "thread",
+        "simple": true,
+        "threadId": "={{ $('Select Follow-Up Bump').item.json.thread_id }}"
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GMAIL_CREDENTIAL"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Check Active Leads": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get Sent Messages",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get Inbox Replies": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Match & Prepare Updates",
+            "type": "main"
+          },
+          {
+            "index": 0,
+            "node": "Select Follow-Up Bump",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get Lead Tracker Rows": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check Active Leads",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get Sent Messages": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get Inbox Replies",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get Lead Tracker Rows",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Match & Prepare Updates": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Update Lead Tracker Row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get Lead Tracker Rows",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Send Follow-Up Bump": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Mark Follow-Up Sent",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Should Notify Reply?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Send Reply Alert",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Update Lead Tracker Row": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Should Notify Reply?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Select Follow-Up Bump": {
+      "main": [
+        [
+          {
+            "node": "Get Thread",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Thread": {
+      "main": [
+        [
+          {
+            "node": "Send Follow-Up Bump",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Lagos"
+  },
+  "pinData": {},
+  "tags": []
+}

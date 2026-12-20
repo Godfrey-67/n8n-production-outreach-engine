@@ -1,0 +1,1127 @@
+{
+  "name": "Lead Finder & Case Study Outreach",
+  "nodes": [
+    {
+      "id": "node-schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "daysInterval": 3,
+              "field": "days",
+              "triggerAtHour": 10,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        400
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "node-read-target-cities",
+      "name": "Read Target Cities",
+      "notes": "Reads Target Cities tab from Lead Tracker.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "alwaysOutputData": true,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "filtersUI": {},
+        "operation": "read",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Target Cities"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "node-pick-city",
+      "name": "Pick Next Pending City",
+      "notes": "Picks first Pending row from Target Cities.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json).filter((r) => r && r.City);\nconst pending = rows.filter((r) => String(r.Status || '').trim().toLowerCase() === 'pending');\n\nif (pending.length === 0) {\n  return [{ json: { hasPending: false, remainingPending: 0 } }];\n}\n\nconst first = pending[0];\nreturn [\n  {\n    json: {\n      hasPending: true,\n      city_row_number: first.row_number,\n      city: String(first.City || '').trim(),\n      niche: String(first.Niche || 'wedding venue').trim(),\n      limit: 15,\n      serpapi_key: 'YOUR_SERPAPI_API_KEY',\n      remainingPending: pending.length - 1,\n    },\n  },\n];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "node-has-pending-city",
+      "name": "Has Pending City?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-has-pending",
+              "leftValue": "={{ $json.hasPending }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "node-notify-empty-queue",
+      "name": "Notify Empty Queue",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        520
+      ],
+      "parameters": {
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true
+        },
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "operation": "sendMessage",
+        "resource": "message",
+        "text": "Target Cities queue is empty — add more cities to Lead Tracker"
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_TELEGRAM_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "node-serpapi-maps",
+      "name": "SerpApi Google Maps",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "authentication": "none",
+        "method": "GET",
+        "options": {},
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "engine",
+              "value": "google_maps"
+            },
+            {
+              "name": "type",
+              "value": "search"
+            },
+            {
+              "name": "q",
+              "value": "={{ $('Pick Next Pending City').first().json.niche }} in {{ $('Pick Next Pending City').first().json.city }}"
+            },
+            {
+              "name": "hl",
+              "value": "en"
+            },
+            {
+              "name": "api_key",
+              "value": "={{ $('Pick Next Pending City').first().json.serpapi_key }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "specifyQuery": "keypair",
+        "url": "https://serpapi.com/search.json"
+      }
+    },
+    {
+      "id": "node-split-results",
+      "name": "Split Out Local Results",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "fieldToSplitOut": "local_results",
+        "include": "noOtherFields",
+        "options": {}
+      }
+    },
+    {
+      "id": "node-limit-leads",
+      "name": "Limit Leads",
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "keep": "firstItems",
+        "maxItems": "={{ $('Pick Next Pending City').first().json.limit }}"
+      }
+    },
+    {
+      "id": "node-filter-website",
+      "name": "Filter Has Website",
+      "notes": "Filters for independent wedding/event venues: valid non-aggregator/non-hotel website, 40-300 reviews, and >= 4.3 rating.",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.4,
+      "position": [
+        1540,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-has-website",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              },
+              "rightValue": ""
+            },
+            {
+              "id": "cond-no-facebook",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "facebook.com"
+            },
+            {
+              "id": "cond-no-instagram",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "instagram.com"
+            },
+            {
+              "id": "cond-no-yelp",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "yelp.com"
+            },
+            {
+              "id": "cond-no-linktr",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "linktr.ee"
+            },
+            {
+              "id": "cond-no-theknot",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "theknot.com"
+            },
+            {
+              "id": "cond-no-weddingwire",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "weddingwire.com"
+            },
+            {
+              "id": "cond-no-marriott",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "marriott.com"
+            },
+            {
+              "id": "cond-no-hilton",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "hilton.com"
+            },
+            {
+              "id": "cond-no-hyatt",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "hyatt.com"
+            },
+            {
+              "id": "cond-no-wedgewood",
+              "leftValue": "={{ $json.website }}",
+              "operator": {
+                "operation": "notContains",
+                "type": "string"
+              },
+              "rightValue": "wedgewoodweddings.com"
+            },
+            {
+              "id": "cond-reviews-min",
+              "leftValue": "={{ Number($json.reviews ?? 0) }}",
+              "operator": {
+                "operation": "gte",
+                "type": "number"
+              },
+              "rightValue": 40
+            },
+            {
+              "id": "cond-reviews-max",
+              "leftValue": "={{ Number($json.reviews ?? 0) }}",
+              "operator": {
+                "operation": "lte",
+                "type": "number"
+              },
+              "rightValue": 300
+            },
+            {
+              "id": "cond-rating-min",
+              "leftValue": "={{ Number($json.rating ?? 0) }}",
+              "operator": {
+                "operation": "gte",
+                "type": "number"
+              },
+              "rightValue": 4.3
+            }
+          ],
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "ignoreCase": true
+        }
+      }
+    },
+    {
+      "id": "node-fetch-website",
+      "name": "Fetch Website",
+      "notes": "Continue On Fail enabled with 10s timeout so broken or slow websites never halt the run.",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "authentication": "none",
+        "method": "GET",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 5
+            }
+          },
+          "response": {
+            "response": {
+              "outputPropertyName": "data",
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 10000
+        },
+        "url": "={{ $json.website }}"
+      }
+    },
+    {
+      "id": "node-extract-email",
+      "name": "Extract Email & Form Signal",
+      "notes": "Extracts cleanest email, detects <form> and pricing/pricing PDF (shows_pricing), and finds internal contact/inquire/book/about fallback URL when homepage has no email.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const sourceItems = $('Filter Has Website').all();\nconst config = $('Pick Next Pending City').first().json;\nconst fetchedItems = $input.all();\n\nconst junkDomains = [\n  'sentry.io', 'wixpress.com', 'wix.com', 'wixstatic.com', 'example.com',\n  'example.org', 'example.net', 'domain.com', 'yourdomain.com', 'yoursite.com',\n  'email.com', 'test.com', 'squarespace.com', 'wordpress.org', 'schema.org',\n  'w3.org', 'googleapis.com', 'googleusercontent.com', 'cloudflare.com',\n  'facebook.com', 'twitter.com', 'instagram.com', 'linkedin.com', 'youtube.com',\n  'google.com', 'godaddy.com', 'shopify.com', 'sentry-next.wixpress.com',\n  'theknot.com', 'weddingwire.com', 'zola.com',\n];\n\nconst junkExtRegex = /\\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?|ttf|eot|map|json|pdf|zip)$/i;\nconst junkPrefixRegex = /^(noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster|abuse|privacy|legal|support@wix|u003e)/i;\nconst emailRegex = /[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,24}/g;\nconst mailtoRegex = /mailto:([a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,24})/gi;\n\nfunction isValidEmail(email) {\n  const lower = email.toLowerCase().trim();\n  if (!lower || lower.length > 100) return false;\n  if (junkExtRegex.test(lower)) return false;\n  if (junkPrefixRegex.test(lower)) return false;\n  const parts = lower.split('@');\n  if (parts.length !== 2) return false;\n  const [local, domain] = parts;\n  if (!local || !domain || !domain.includes('.')) return false;\n  if (junkDomains.some((j) => domain === j || domain.endsWith('.' + j) || lower.includes(j))) return false;\n  return true;\n}\n\nfunction getHostname(url) {\n  try {\n    return new URL(url).hostname.replace(/^www\\./i, '').toLowerCase();\n  } catch {\n    return '';\n  }\n}\n\nfunction pickBestEmail(candidates, websiteHost) {\n  const unique = [...new Set(candidates.map((e) => e.toLowerCase().trim()).filter(isValidEmail))];\n  if (unique.length === 0) return '';\n\n  const preferredLocal = ['info', 'contact', 'hello', 'office', 'events', 'weddings', 'inquiries', 'bookings', 'sales', 'admin'];\n  const score = (email) => {\n    const [local, domain] = email.split('@');\n    let s = 0;\n    if (websiteHost && (domain === websiteHost || domain.endsWith('.' + websiteHost))) s += 10;\n    if (preferredLocal.includes(local)) s += 5;\n    if (local.includes('event') || local.includes('wedding') || local.includes('inquir') || local.includes('book')) s += 4;\n    return s;\n  };\n\n  unique.sort((a, b) => score(b) - score(a));\n  return unique[0];\n}\n\nfunction extractEmailsFromHtml(html, websiteHost) {\n  const candidates = [];\n  mailtoRegex.lastIndex = 0;\n  let m;\n  while ((m = mailtoRegex.exec(html)) !== null) {\n    if (m[1]) candidates.push(m[1]);\n  }\n  const bodyMatches = html.match(emailRegex) || [];\n  candidates.push(...bodyMatches);\n  return pickBestEmail(candidates, websiteHost);\n}\n\nfunction detectShowsPricing(html) {\n  const visibleText = html\n    .replace(/<(script|style|noscript|svg)\\b[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ');\n\n  const hasDollarPrice =\n    /\\$\\s?(?:\\d{1,3}(?:,\\d{3})+|\\d{3,6})(?:\\.\\d{2})?\\b/.test(visibleText) ||\n    /\\$\\s?\\d{2,3}\\s*(?:\\/|\\bper\\b)\\s*(?:guest|person|pp|hour|hr|plate)\\b/i.test(visibleText);\n\n  if (hasDollarPrice) return true;\n\n  const linkRegex = /<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)<\\/a>/gi;\n  let lm;\n  while ((lm = linkRegex.exec(html)) !== null) {\n    const href = String(lm[1] || '');\n    const anchorText = String(lm[2] || '').replace(/<[^>]+>/g, ' ');\n    const cleanHref = href.split(/[?#]/)[0].toLowerCase();\n    if (cleanHref.endsWith('.pdf')) {\n      if (/(pric|package|rate|investment|brochure|guide|menu|fee|wedding)/i.test(href + ' ' + anchorText)) {\n        return true;\n      }\n    }\n  }\n\n  return false;\n}\n\nfunction findFallbackUrl(html, websiteUrl, host) {\n  if (!websiteUrl || !host) return '';\n  const linkRegex = /<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>/gi;\n  const assetExtRegex = /\\.(pdf|jpe?g|png|gif|svg|webp|ico|css|js|zip|mp4|mov)$/i;\n  const seen = new Set();\n  const candidates = [];\n\n  let baseParsed;\n  try {\n    baseParsed = new URL(websiteUrl);\n  } catch {\n    return '';\n  }\n\n  let lm;\n  while ((lm = linkRegex.exec(html)) !== null) {\n    const rawHref = String(lm[1] || '').trim();\n    if (!rawHref || rawHref.startsWith('#') || /^(mailto:|tel:|javascript:|data:)/i.test(rawHref)) continue;\n\n    let resolved;\n    try {\n      resolved = new URL(rawHref, websiteUrl);\n    } catch {\n      continue;\n    }\n\n    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') continue;\n    const resolvedHost = resolved.hostname.replace(/^www\\./i, '').toLowerCase();\n    if (resolvedHost !== host) continue;\n\n    resolved.hash = '';\n    const hrefLower = (resolved.pathname + resolved.search).toLowerCase();\n    if (assetExtRegex.test(resolved.pathname)) continue;\n    if (resolved.pathname === baseParsed.pathname && resolved.search === baseParsed.search) continue;\n    if (!/(contact|inquire|book|about)/i.test(hrefLower)) continue;\n\n    const cleanUrl = resolved.href;\n    if (seen.has(cleanUrl)) continue;\n    seen.add(cleanUrl);\n\n    let score = 0;\n    if (/contact/i.test(hrefLower)) score += 40;\n    else if (/inquir/i.test(hrefLower)) score += 30;\n    else if (/book/i.test(hrefLower)) score += 20;\n    else if (/about/i.test(hrefLower)) score += 10;\n\n    if (resolved.pathname.split('/').filter(Boolean).length <= 1) score += 15;\n    if (/\\/(blog|news|wp-content|privacy|terms|policy)\\b/i.test(hrefLower)) score -= 25;\n\n    candidates.push({ url: cleanUrl, score });\n  }\n\n  if (candidates.length === 0) return '';\n  candidates.sort((a, b) => b.score - a.score || a.url.length - b.url.length);\n  return candidates[0].url;\n}\n\nconst results = [];\n\nfor (let i = 0; i < fetchedItems.length; i++) {\n  const fetched = fetchedItems[i];\n  const src = sourceItems[i]?.json || {};\n  if (fetched.json?.error) continue;\n\n  const rawData = fetched.json?.data ?? fetched.json?.body ?? '';\n  const html = typeof rawData === 'string' ? rawData : '';\n  if (!html) continue;\n\n  const website = String(src.website || '').trim();\n  const host = getHostname(website);\n  const bestEmail = extractEmailsFromHtml(html, host);\n  const hasContactForm = /<form\\b/i.test(html);\n  const showsPricing = detectShowsPricing(html);\n  const fallbackUrl = bestEmail ? '' : findFallbackUrl(html, website, host);\n\n  if (!bestEmail && !fallbackUrl) continue;\n\n  results.push({\n    json: {\n      title: String(src.title || '').trim(),\n      website,\n      email: bestEmail,\n      has_contact_form: hasContactForm,\n      shows_pricing: showsPricing,\n      fallback_url: fallbackUrl,\n      rating: src.rating ?? null,\n      reviews: src.reviews ?? null,\n      niche: String(config.niche || '').trim(),\n      city: String(config.city || '').trim(),\n      address: String(src.address || '').trim(),\n      phone: String(src.phone || '').trim(),\n    },\n    pairedItem: { item: i },\n  });\n}\n\nreturn results;",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "node-has-email",
+      "name": "Has Email Already?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2200,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-has-email",
+              "leftValue": "={{ $json.email }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "looseTypeValidation": true,
+        "options": {
+          "ignoreCase": true
+        }
+      }
+    },
+    {
+      "id": "node-fetch-fallback",
+      "name": "Fetch Fallback Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "onError": "continueRegularOutput",
+      "position": [
+        2420,
+        480
+      ],
+      "parameters": {
+        "authentication": "none",
+        "method": "GET",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 5
+            }
+          },
+          "response": {
+            "response": {
+              "outputPropertyName": "data",
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 10000
+        },
+        "url": "={{ $json.fallback_url }}"
+      }
+    },
+    {
+      "id": "node-extract-fallback-email",
+      "name": "Extract Fallback Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        480
+      ],
+      "parameters": {
+        "jsCode": "const fallbackSources = $('Extract Email & Form Signal')\n  .all()\n  .filter((item) => !item.json.email && item.json.fallback_url);\nconst fetchedItems = $input.all();\n\nconst junkDomains = [\n  'sentry.io', 'wixpress.com', 'wix.com', 'wixstatic.com', 'example.com',\n  'example.org', 'example.net', 'domain.com', 'yourdomain.com', 'yoursite.com',\n  'email.com', 'test.com', 'squarespace.com', 'wordpress.org', 'schema.org',\n  'w3.org', 'googleapis.com', 'googleusercontent.com', 'cloudflare.com',\n  'facebook.com', 'twitter.com', 'instagram.com', 'linkedin.com', 'youtube.com',\n  'google.com', 'godaddy.com', 'shopify.com', 'sentry-next.wixpress.com',\n  'theknot.com', 'weddingwire.com', 'zola.com',\n];\n\nconst junkExtRegex = /\\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?|ttf|eot|map|json|pdf|zip)$/i;\nconst junkPrefixRegex = /^(noreply|no-reply|donotreply|do-not-reply|mailer-daemon|postmaster|abuse|privacy|legal|support@wix|u003e)/i;\nconst emailRegex = /[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,24}/g;\nconst mailtoRegex = /mailto:([a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,24})/gi;\n\nfunction isValidEmail(email) {\n  const lower = email.toLowerCase().trim();\n  if (!lower || lower.length > 100) return false;\n  if (junkExtRegex.test(lower)) return false;\n  if (junkPrefixRegex.test(lower)) return false;\n  const parts = lower.split('@');\n  if (parts.length !== 2) return false;\n  const [local, domain] = parts;\n  if (!local || !domain || !domain.includes('.')) return false;\n  if (junkDomains.some((j) => domain === j || domain.endsWith('.' + j) || lower.includes(j))) return false;\n  return true;\n}\n\nfunction getHostname(url) {\n  try {\n    return new URL(url).hostname.replace(/^www\\./i, '').toLowerCase();\n  } catch {\n    return '';\n  }\n}\n\nfunction pickBestEmail(candidates, websiteHost) {\n  const unique = [...new Set(candidates.map((e) => e.toLowerCase().trim()).filter(isValidEmail))];\n  if (unique.length === 0) return '';\n\n  const preferredLocal = ['info', 'contact', 'hello', 'office', 'events', 'weddings', 'inquiries', 'bookings', 'sales', 'admin'];\n  const score = (email) => {\n    const [local, domain] = email.split('@');\n    let s = 0;\n    if (websiteHost && (domain === websiteHost || domain.endsWith('.' + websiteHost))) s += 10;\n    if (preferredLocal.includes(local)) s += 5;\n    if (local.includes('event') || local.includes('wedding') || local.includes('inquir') || local.includes('book')) s += 4;\n    return s;\n  };\n\n  unique.sort((a, b) => score(b) - score(a));\n  return unique[0];\n}\n\nfunction detectShowsPricing(html) {\n  const visibleText = html\n    .replace(/<(script|style|noscript|svg)\\b[\\s\\S]*?<\\/\\1>/gi, ' ')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&nbsp;/gi, ' ');\n\n  const hasDollarPrice =\n    /\\$\\s?(?:\\d{1,3}(?:,\\d{3})+|\\d{3,6})(?:\\.\\d{2})?\\b/.test(visibleText) ||\n    /\\$\\s?\\d{2,3}\\s*(?:\\/|\\bper\\b)\\s*(?:guest|person|pp|hour|hr|plate)\\b/i.test(visibleText);\n\n  if (hasDollarPrice) return true;\n\n  const linkRegex = /<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)<\\/a>/gi;\n  let lm;\n  while ((lm = linkRegex.exec(html)) !== null) {\n    const href = String(lm[1] || '');\n    const anchorText = String(lm[2] || '').replace(/<[^>]+>/g, ' ');\n    const cleanHref = href.split(/[?#]/)[0].toLowerCase();\n    if (cleanHref.endsWith('.pdf')) {\n      if (/(pric|package|rate|investment|brochure|guide|menu|fee|wedding)/i.test(href + ' ' + anchorText)) {\n        return true;\n      }\n    }\n  }\n\n  return false;\n}\n\nconst results = [];\n\nfor (let i = 0; i < fetchedItems.length; i++) {\n  const fetched = fetchedItems[i];\n  const src = fallbackSources[i]?.json || {};\n  if (fetched.json?.error) continue;\n\n  const rawData = fetched.json?.data ?? fetched.json?.body ?? '';\n  const html = typeof rawData === 'string' ? rawData : '';\n  if (!html) continue;\n\n  const host = getHostname(src.website || '');\n  const candidates = [];\n  mailtoRegex.lastIndex = 0;\n  let m;\n  while ((m = mailtoRegex.exec(html)) !== null) {\n    if (m[1]) candidates.push(m[1]);\n  }\n  const bodyMatches = html.match(emailRegex) || [];\n  candidates.push(...bodyMatches);\n\n  const bestEmail = pickBestEmail(candidates, host);\n  if (!bestEmail) continue;\n\n  results.push({\n    json: {\n      ...src,\n      email: bestEmail,\n      has_contact_form: Boolean(src.has_contact_form || /<form\\b/i.test(html)),\n      shows_pricing: Boolean(src.shows_pricing || detectShowsPricing(html)),\n    },\n  });\n}\n\nreturn results;",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "node-combine-leads",
+      "name": "Combine Leads",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.3,
+      "position": [
+        2860,
+        300
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 2
+      }
+    },
+    {
+      "id": "node-check-duplicates",
+      "name": "Check Duplicates",
+      "notes": "Reads all existing rows from Sheet1 of Lead Tracker once per run.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "position": [
+        3080,
+        300
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "filtersUI": {},
+        "operation": "read",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "node-clean-filter-copy",
+      "name": "Clean, Filter & Build Copy",
+      "notes": "Strips SEO suffixes, applies strict junk-email filter, deduplicates by email across Sheet1 & within batch, and builds deterministic plain-text Subject + Drafted Pitch.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const normalizeUrl = (url) => String(url || '').trim().toLowerCase().replace(/\\/+$/, '');\nconst normalizeEmail = (email) => String(email || '').trim().toLowerCase();\n\nfunction cleanVenueName(raw) {\n  const original = String(raw || '').trim();\n  if (!original) return '';\n  const stripped = original.split(/\\s*(?:\\||:| - | – | — )\\s*/)[0].trim();\n  return stripped || original;\n}\n\nfunction joinVenueNames(names) {\n  if (names.length === 0) return '';\n  if (names.length === 1) return names[0];\n  if (names.length === 2) return `${names[0]} and ${names[1]}`;\n  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;\n}\n\nconst genericLocalWords = new Set([\n  'info', 'contact', 'hello', 'heythere', 'sales', 'events', 'weddings',\n  'inquiries', 'bookings', 'office', 'admin', 'studio', 'team', 'support',\n  'billing', 'help', 'reservations', 'venue', 'marketing', 'press', 'media',\n  'mail', 'general', 'frontdesk', 'concierge', 'catering', 'planning',\n  'planner', 'coordinator', 'manager', 'director', 'owner', 'hi', 'hey',\n  'event', 'booking', 'inquiry', 'noreply', 'no-reply', 'staff', 'desk',\n]);\n\nfunction extractFirstName(email, cleanTitle) {\n  const local = normalizeEmail(email).split('@')[0] || '';\n  const domain = normalizeEmail(email).split('@')[1] || '';\n  if (!local) return '';\n\n  const tokens = local.split('.');\n  let candidate = '';\n  if (tokens.length === 1) {\n    candidate = tokens[0];\n  } else if (tokens.length === 2 && /^[a-z]+$/.test(tokens[0]) && /^[a-z]+$/.test(tokens[1])) {\n    candidate = tokens[0];\n  } else {\n    return '';\n  }\n\n  if (!/^[a-z]{3,15}$/.test(candidate)) return '';\n  if (genericLocalWords.has(candidate)) return '';\n\n  const titleWords = String(cleanTitle || '').toLowerCase().split(/[^a-z]+/).filter(Boolean);\n  const titleJoined = titleWords.join('');\n  if (titleWords.includes(candidate)) return '';\n  if (titleJoined && (titleJoined === candidate || candidate.includes(titleJoined) || titleJoined.includes(candidate))) return '';\n  const domainRoot = domain.split('.')[0] || '';\n  if (domainRoot && (domainRoot === candidate || domainRoot.includes(candidate))) return '';\n\n  return candidate.charAt(0).toUpperCase() + candidate.slice(1);\n}\n\nconst junkContains = [\n  'noreply', 'no-reply', 'donotreply', 'wixpress', 'sentry',\n  'theknot', 'weddingwire', 'zola', 'wordpress', 'godaddy',\n  'squarespace', 'example.com',\n];\nconst junkStartsWith = ['support@', 'admin@', 'webmaster@', 'privacy@', 'legal@', 'abuse@'];\nconst junkExtRegex = /\\.(png|jpe?g|svg|webp|gif|ico|css|js|pdf)$/i;\n\nfunction isStrictCleanEmail(email) {\n  if (!email || !email.includes('@')) return false;\n  if (junkContains.some((s) => email.includes(s))) return false;\n  if (junkStartsWith.some((p) => email.startsWith(p))) return false;\n  if (junkExtRegex.test(email)) return false;\n  return true;\n}\n\nconst trackerRows = $('Check Duplicates').all();\nconst existingWebsites = new Set(trackerRows.map((item) => normalizeUrl(item.json?.Website)).filter(Boolean));\nconst existingEmails = new Set(trackerRows.map((item) => normalizeEmail(item.json?.Email)).filter(Boolean));\n\nconst candidates = $('Combine Leads').all();\nconst batchByEmail = new Map();\n\nfor (const item of candidates) {\n  const email = normalizeEmail(item.json?.email);\n  const website = normalizeUrl(item.json?.website);\n  if (!isStrictCleanEmail(email)) continue;\n  if (existingEmails.has(email)) continue;\n  if (website && existingWebsites.has(website)) continue;\n\n  const cleanName = cleanVenueName(item.json?.title);\n  if (!cleanName) continue;\n\n  if (batchByEmail.has(email)) {\n    const existing = batchByEmail.get(email);\n    if (!existing.venueNames.includes(cleanName)) {\n      existing.venueNames.push(cleanName);\n    }\n  } else {\n    batchByEmail.set(email, {\n      ...item.json,\n      email,\n      venueNames: [cleanName],\n      first_name: extractFirstName(email, cleanName),\n    });\n  }\n}\n\nconst fresh = [];\nfor (const entry of batchByEmail.values()) {\n  const mergedTitle = joinVenueNames(entry.venueNames);\n  const greetingName = entry.first_name || 'team';\n  const subject = `Holiday inquiries at ${mergedTitle}`;\n  const draftedPitch = [\n    `Hi ${greetingName},`,\n    '',\n    `With Christmas and New Year engagement inquiries hitting right now, are you still replying to late-night date and pricing requests manually at ${mergedTitle}, or do you already have something sending your pricing and tour link automatically?`,\n    '',\n    'Asking because I build lightweight inbox setups specifically for independent venues.',\n    '',\n    'Your Name',\n  ].join('\\n');\n\n  const { venueNames, ...rest } = entry;\n  fresh.push({\n    json: {\n      ...rest,\n      hasLead: true,\n      title: mergedTitle,\n      subject,\n      drafted_pitch: draftedPitch,\n    },\n  });\n}\n\nif (fresh.length === 0) {\n  return [{ json: { hasLead: false } }];\n}\n\nreturn fresh;",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "node-has-queued-leads",
+      "name": "Has Queued Leads?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        3520,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "cond-has-lead",
+              "leftValue": "={{ $json.hasLead }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          }
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "node-append-queued",
+      "name": "Append Queued Leads",
+      "notes": "Appends cleaned leads to Sheet1 with Status Queued and Follow-Up Sent No.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3740,
+        220
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Business Name",
+              "id": "Business Name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Niche",
+              "id": "Niche",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "City",
+              "id": "City",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Website",
+              "id": "Website",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Email",
+              "id": "Email",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Drafted Pitch",
+              "id": "Drafted Pitch",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Subject",
+              "id": "Subject",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Follow-Up Sent",
+              "id": "Follow-Up Sent",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Business Name": "={{ $('Clean, Filter & Build Copy').item.json.title }}",
+            "City": "={{ $('Clean, Filter & Build Copy').item.json.city }}",
+            "Drafted Pitch": "={{ $('Clean, Filter & Build Copy').item.json.drafted_pitch }}",
+            "Email": "={{ $('Clean, Filter & Build Copy').item.json.email }}",
+            "Follow-Up Sent": "No",
+            "Niche": "={{ $('Clean, Filter & Build Copy').item.json.niche }}",
+            "Status": "Queued",
+            "Subject": "={{ $('Clean, Filter & Build Copy').item.json.subject }}",
+            "Website": "={{ $('Clean, Filter & Build Copy').item.json.website }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "append",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "node-summarize-city-run",
+      "name": "Summarize City Run",
+      "notes": "Aggregates queued count and builds Target Cities update + Telegram summary.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const queuedCount = $('Clean, Filter & Build Copy')\n  .all()\n  .filter((i) => i.json?.hasLead === true).length;\n\nconst cityInfo = $('Pick Next Pending City').first().json;\nconst lastRun = DateTime.now().setZone('Africa/Lagos').toFormat('yyyy-MM-dd');\n\nreturn [\n  {\n    json: {\n      city_row_number: cityInfo.city_row_number,\n      city: cityInfo.city,\n      queuedCount,\n      lastRun,\n      remainingPending: cityInfo.remainingPending,\n      summaryText: `Queued ${queuedCount} venues in ${cityInfo.city} (${cityInfo.remainingPending} pending cities left).`,\n    },\n  },\n];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      }
+    },
+    {
+      "id": "node-update-target-city",
+      "name": "Update Target City Row",
+      "notes": "Marks processed city Done with Leads Queued and Last Run date.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4180,
+        300
+      ],
+      "parameters": {
+        "authentication": "serviceAccount",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "row_number"
+          ],
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "row_number",
+              "id": "row_number",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Status",
+              "id": "Status",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Leads Queued",
+              "id": "Leads Queued",
+              "required": false,
+              "type": "number"
+            },
+            {
+              "canBeUsedToMatch": false,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "Last Run",
+              "id": "Last Run",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "Last Run": "={{ $('Summarize City Run').first().json.lastRun }}",
+            "Leads Queued": "={{ Number($('Summarize City Run').first().json.queuedCount) }}",
+            "Status": "Done",
+            "row_number": "={{ $('Summarize City Run').first().json.city_row_number }}"
+          }
+        },
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "operation": "update",
+        "options": {},
+        "resource": "sheet",
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Target Cities"
+        }
+      },
+      "credentials": {
+        "googleApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_GOOGLE_SERVICE_ACCOUNT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "id": "node-send-telegram",
+      "name": "Send Queue Summary",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4400,
+        300
+      ],
+      "parameters": {
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true
+        },
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "operation": "sendMessage",
+        "resource": "message",
+        "text": "={{ $('Summarize City Run').first().json.summaryText }}"
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_TELEGRAM_CREDENTIAL"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Append Queued Leads": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Summarize City Run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Check Duplicates": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Clean, Filter & Build Copy",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Clean, Filter & Build Copy": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Has Queued Leads?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Combine Leads": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check Duplicates",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Extract Email & Form Signal": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Has Email Already?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Extract Fallback Email": {
+      "main": [
+        [
+          {
+            "index": 1,
+            "node": "Combine Leads",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Fetch Fallback Page": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Extract Fallback Email",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Fetch Website": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Extract Email & Form Signal",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Filter Has Website": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Fetch Website",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Has Email Already?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Combine Leads",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Fetch Fallback Page",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Has Pending City?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "SerpApi Google Maps",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Notify Empty Queue",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Has Queued Leads?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Append Queued Leads",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Summarize City Run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Limit Leads": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Filter Has Website",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read Target Cities",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Pick Next Pending City": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Has Pending City?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read Target Cities": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Pick Next Pending City",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read Target Cities",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "SerpApi Google Maps": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Split Out Local Results",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Split Out Local Results": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Limit Leads",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Summarize City Run": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Update Target City Row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Update Target City Row": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Send Queue Summary",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Lagos"
+  },
+  "pinData": {},
+  "tags": []
+}
